@@ -77,4 +77,52 @@ public class ErrorHandlingTests
     {
         Assert.IsAssignableFrom<JsonException>(new JcsException("message"));
     }
+
+    [Fact]
+    public void Element_with_lone_surrogate_string_value_throws_jcs_exception()
+    {
+        using var document = JsonDocument.Parse("{\"k\":\"\\uDEAD\"}");
+        var exception = Assert.Throws<JcsException>(() => JsonCanonicalizer.Canonicalize(document.RootElement));
+        Assert.Contains("String value", exception.Message);
+        Assert.NotNull(exception.InnerException);
+    }
+
+    [Fact]
+    public void Element_with_lone_surrogate_property_name_throws_jcs_exception()
+    {
+        using var document = JsonDocument.Parse("{\"\\uD800\":1}");
+        var exception = Assert.Throws<JcsException>(() => JsonCanonicalizer.Canonicalize(document.RootElement));
+        Assert.Contains("Property name", exception.Message);
+        Assert.NotNull(exception.InnerException);
+    }
+
+    [Fact]
+    public void Element_with_lone_surrogate_value_inside_array_throws_jcs_exception()
+    {
+        using var document = JsonDocument.Parse("[\"ok\",\"\\uDC00\"]");
+        Assert.Throws<JcsException>(() => JsonCanonicalizer.Canonicalize(document.RootElement));
+    }
+
+    [Fact]
+    public void Literal_lone_surrogate_outside_string_body_is_malformed_json_not_a_surrogate_violation()
+    {
+        var input = "{" + (char)0xD800 + "\"a\":1}";
+        var exception = Assert.ThrowsAny<JsonException>(() => JsonCanonicalizer.Canonicalize(input));
+        Assert.DoesNotContain("3.2.2.2", exception.Message);
+        Assert.False(JsonCanonicalizer.TryCanonicalize(input, out var canonical));
+        Assert.Null(canonical);
+    }
+
+    [Theory]
+    [InlineData(0xD83D, "\\uDE00")]
+    [InlineData(0xDE00, "\\uD83D")]
+    public void Surrogate_pairs_split_across_literal_and_escaped_representations_are_rejected(
+        int literalCodeUnit, string escapeText)
+    {
+        var literalFirst = "\"" + (char)literalCodeUnit + escapeText + "\"";
+        Assert.Throws<JcsException>(() => JsonCanonicalizer.Canonicalize(literalFirst));
+
+        var escapeFirst = "\"" + escapeText + (char)literalCodeUnit + "\"";
+        Assert.Throws<JcsException>(() => JsonCanonicalizer.Canonicalize(escapeFirst));
+    }
 }

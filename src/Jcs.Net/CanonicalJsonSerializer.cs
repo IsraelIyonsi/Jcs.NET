@@ -26,7 +26,7 @@ internal static class CanonicalJsonSerializer
                 SerializeArray(builder, element);
                 break;
             case JsonValueKind.String:
-                JsonStringSerializer.Serialize(builder, element.GetString()!);
+                JsonStringSerializer.Serialize(builder, ReadStringValue(element));
                 break;
             case JsonValueKind.Number:
                 builder.Append(EcmaScriptNumberFormatter.Format(ToFiniteDouble(element)));
@@ -47,10 +47,10 @@ internal static class CanonicalJsonSerializer
 
     private static void SerializeObject(StringBuilder builder, JsonElement element)
     {
-        var properties = new List<JsonProperty>();
+        var properties = new List<(string Name, JsonElement Value)>();
         foreach (var property in element.EnumerateObject())
         {
-            properties.Add(property);
+            properties.Add((ReadPropertyName(property), property.Value));
         }
 
         properties.Sort(static (left, right) => string.CompareOrdinal(left.Name, right.Name));
@@ -90,7 +90,7 @@ internal static class CanonicalJsonSerializer
         builder.Append(EndArray);
     }
 
-    private static void RejectDuplicateNames(List<JsonProperty> sortedProperties)
+    private static void RejectDuplicateNames(List<(string Name, JsonElement Value)> sortedProperties)
     {
         for (var index = 1; index < sortedProperties.Count; index++)
         {
@@ -99,6 +99,32 @@ internal static class CanonicalJsonSerializer
                 throw new JcsException(
                     $"Duplicate object member name \"{sortedProperties[index].Name}\" violates I-JSON (RFC 8785 section 3.1).");
             }
+        }
+    }
+
+    private static string ReadStringValue(JsonElement element)
+    {
+        try
+        {
+            return element.GetString()!;
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new JcsException(
+                "String value contains an unpaired UTF-16 surrogate (RFC 8785 section 3.2.2.2).", exception);
+        }
+    }
+
+    private static string ReadPropertyName(JsonProperty property)
+    {
+        try
+        {
+            return property.Name;
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new JcsException(
+                "Property name contains an unpaired UTF-16 surrogate (RFC 8785 section 3.2.2.2).", exception);
         }
     }
 

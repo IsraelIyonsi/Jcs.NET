@@ -8,34 +8,32 @@ internal static class JsonTextSurrogateValidator
     private const int UnicodeEscapeHexDigits = 4;
     private const int HexRadix = 16;
 
+    private enum PendingHighSurrogate
+    {
+        None,
+        Literal,
+        Escaped
+    }
+
     internal static void Validate(string json)
-    {
-        ValidateLiteralCodeUnits(json);
-        ValidateEscapedCodeUnits(json);
-    }
-
-    private static void ValidateLiteralCodeUnits(string json)
-    {
-        var pendingHighSurrogate = false;
-        foreach (var codeUnit in json)
-        {
-            CheckPairing(ref pendingHighSurrogate, codeUnit);
-        }
-
-        if (pendingHighSurrogate)
-        {
-            throw UnpairedSurrogate();
-        }
-    }
-
-    private static void ValidateEscapedCodeUnits(string json)
     {
         var index = 0;
         while (index < json.Length)
         {
-            if (json[index] == QuotationMark)
+            var current = json[index];
+            if (current == QuotationMark)
             {
                 index = ScanString(json, index + 1);
+            }
+            else if (char.IsHighSurrogate(current)
+                && index + 1 < json.Length
+                && char.IsLowSurrogate(json[index + 1]))
+            {
+                index += 2;
+            }
+            else if (char.IsSurrogate(current))
+            {
+                throw MalformedJson();
             }
             else
             {
@@ -47,7 +45,7 @@ internal static class JsonTextSurrogateValidator
     private static int ScanString(string json, int start)
     {
         var index = start;
-        var pendingHighSurrogate = false;
+        var pending = PendingHighSurrogate.None;
         while (index < json.Length)
         {
             var current = json[index];
@@ -55,14 +53,15 @@ internal static class JsonTextSurrogateValidator
             {
                 if (!TryReadEscape(json, ref index, out var decoded))
                 {
+                    ValidateRemainderIsWellFormedUtf16(json, index);
                     return json.Length;
                 }
 
-                CheckPairing(ref pendingHighSurrogate, decoded);
+                CheckPairing(ref pending, decoded, PendingHighSurrogate.Escaped);
             }
             else if (current == QuotationMark)
             {
-                if (pendingHighSurrogate)
+                if (pending != PendingHighSurrogate.None)
                 {
                     throw UnpairedSurrogate();
                 }
@@ -71,7 +70,7 @@ internal static class JsonTextSurrogateValidator
             }
             else
             {
-                CheckPairing(ref pendingHighSurrogate, current);
+                CheckPairing(ref pending, current, PendingHighSurrogate.Literal);
                 index++;
             }
         }
@@ -117,26 +116,50 @@ internal static class JsonTextSurrogateValidator
         return true;
     }
 
-    private static void CheckPairing(ref bool pendingHighSurrogate, char codeUnit)
+    private static void CheckPairing(
+        ref PendingHighSurrogate pending, char codeUnit, PendingHighSurrogate representation)
     {
-        if (pendingHighSurrogate)
+        if (pending != PendingHighSurrogate.None)
         {
-            if (!char.IsLowSurrogate(codeUnit))
+            if (!char.IsLowSurrogate(codeUnit) || pending != representation)
             {
                 throw UnpairedSurrogate();
             }
 
-            pendingHighSurrogate = false;
+            pending = PendingHighSurrogate.None;
             return;
         }
 
         if (char.IsHighSurrogate(codeUnit))
         {
-            pendingHighSurrogate = true;
+            pending = representation;
         }
         else if (char.IsLowSurrogate(codeUnit))
         {
             throw UnpairedSurrogate();
+        }
+    }
+
+    private static void ValidateRemainderIsWellFormedUtf16(string json, int start)
+    {
+        var index = start;
+        while (index < json.Length)
+        {
+            var current = json[index];
+            if (char.IsHighSurrogate(current)
+                && index + 1 < json.Length
+                && char.IsLowSurrogate(json[index + 1]))
+            {
+                index += 2;
+            }
+            else if (char.IsSurrogate(current))
+            {
+                throw MalformedJson();
+            }
+            else
+            {
+                index++;
+            }
         }
     }
 
@@ -150,4 +173,7 @@ internal static class JsonTextSurrogateValidator
 
     private static JcsException UnpairedSurrogate() =>
         new("Unpaired UTF-16 surrogate in string data (RFC 8785 section 3.2.2.2).");
+
+    private static JcsException MalformedJson() =>
+        new("Malformed JSON: the text is not well formed UTF-16.");
 }

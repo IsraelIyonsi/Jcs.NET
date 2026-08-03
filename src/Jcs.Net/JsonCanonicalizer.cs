@@ -73,6 +73,11 @@ public static class JsonCanonicalizer
         }
         catch (JsonException)
         {
+            // Invariant: every failure in the pipeline is JsonException-derived.
+            // The validator and serializer throw JcsException (including translations
+            // of the reader's InvalidOperationException) and the parser throws
+            // JsonException. Preserve that invariant or this method loses its
+            // no-throw guarantee.
             return false;
         }
     }

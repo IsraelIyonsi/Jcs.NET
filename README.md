@@ -2,7 +2,7 @@
 
 RFC 8785 JSON Canonicalization Scheme (JCS) for .NET. Deterministic JSON serialization for hashing and signing. Zero external dependencies.
 
-Two JSON documents can be semantically identical and byte-for-byte different: property order, whitespace, `1E30` vs `1e+30`, `é` vs `é`. The moment you hash or sign JSON, those differences break everything. RFC 8785 fixes this by defining a single canonical byte sequence for any JSON document. The JavaScript implementation (`canonicalize`) is downloaded millions of times a month; .NET has had no maintained equivalent. Jcs.NET is that implementation: strict, test-vector-verified, and dependency-free.
+Two JSON documents can be semantically identical and byte-for-byte different: property order, whitespace, `1E30` vs `1e+30`, `é` vs `é`. The moment you hash or sign JSON, those differences break everything. RFC 8785 fixes this by defining a single canonical byte sequence for any JSON document. The JavaScript implementation (`canonicalize`) is downloaded millions of times a month; on NuGet there has been no maintained, RFC-verified package. Jcs.NET is that implementation: strict, test-vector-verified, and dependency-free.
 
 Where you need it:
 
@@ -100,7 +100,8 @@ Samples of what conformance actually means:
 ## Notes and limitations
 
 - Nesting depth is capped at 64 (the `System.Text.Json` default).
-- The `JsonElement` overloads validate everything they can see, but `System.Text.Json` replaces unpaired surrogate escapes with U+FFFD during its own parsing. If you need strict lone-surrogate rejection, pass the JSON text so Jcs.NET validates it before parsing. Duplicate detection works on both paths.
+- The `JsonElement` overloads reject lone surrogates on the `JsonDocument.Parse` path: `System.Text.Json` parses such escapes lazily, and when Jcs.NET reads the value or property name the failure is translated into a `JcsException`. Elements produced by writer paths such as `JsonSerializer.SerializeToElement` are different: there `System.Text.Json` has already replaced unpaired surrogates with U+FFFD before Jcs.NET sees the data, so two distinct .NET strings can canonicalize identically. Use the string-input overloads for the strictest rejection semantics. Duplicate detection works on both paths.
+- On the string-input path, a surrogate pair split across representations (a literal high surrogate followed by an escaped low surrogate, or the reverse) is rejected: the literal half makes the text invalid UTF-16 on its own, so there is no well-formed reading of such input.
 - Numbers with more precision than an IEEE 754 double (money amounts, 64-bit IDs) are rounded by design, as in every JCS implementation. Follow RFC 8785 appendix D: transport such values as JSON strings.
 - Property names are compared and sorted as UTF-16 code units, not by any locale or Unicode collation. That is what the RFC requires, so `"péché"` sorts after `"peach"` even though French collation says otherwise.
 - Input strings are canonicalized as-is; no Unicode normalization is applied (the RFC forbids it).

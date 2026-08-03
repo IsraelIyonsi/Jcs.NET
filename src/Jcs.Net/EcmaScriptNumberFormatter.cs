@@ -37,6 +37,9 @@ internal static class EcmaScriptNumberFormatter
 
     private static (string Digits, int PointPosition) DecomposeShortestRoundTrip(double magnitude)
     {
+        // Depends on the .NET Core 3.0+ runtime contract that "R" yields the
+        // shortest round-trippable representation. The ECMAScript re-composition
+        // below is only correct for shortest digits; do not change this to "G17".
         var text = magnitude.ToString(ShortestRoundTripFormat, CultureInfo.InvariantCulture);
 
         var exponent = 0;
