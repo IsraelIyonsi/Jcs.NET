@@ -80,6 +80,7 @@ The library is strict about input, because a canonicalizer that silently accepts
 | Duplicate object member names, including escaped spellings such as `{"a":1,"a":2}` | I-JSON (RFC 7493) forbids them; accepting either order would let two different documents share a hash (section 3.1) |
 | `NaN`, `Infinity`, and number literals outside IEEE 754 double range such as `1e400` | Not representable in JSON interchange (section 3.2.2.3) |
 | Unpaired UTF-16 surrogates, literal or escaped (`"\uDEAD"`) | The RFC requires termination with an error because such data breaks signatures (section 3.2.2.2) |
+| Nesting deeper than 64 levels | Bounds recursion so hostile deeply-nested input fails with a catchable `JcsException` rather than crashing the process |
 
 Verified against the RFC 8785 appendix examples and the official test suite from the RFC author's repository (`cyberphone/json-canonicalization`), including exact output bytes.
 
@@ -99,7 +100,7 @@ Samples of what conformance actually means:
 
 ## Notes and limitations
 
-- Nesting depth is capped at 64 (the `System.Text.Json` default).
+- Nesting depth is capped at 64 levels on both entry points. The string overloads inherit the `System.Text.Json` `JsonDocument` default of 64; the `JsonElement` overloads enforce the same limit directly, so input nested deeper than 64 is rejected with a catchable `JcsException` (never an uncatchable `StackOverflowException`), even when the caller parsed the element with an elevated `MaxDepth`.
 - The `JsonElement` overloads reject lone surrogates on the `JsonDocument.Parse` path: `System.Text.Json` parses such escapes lazily, and when Jcs.NET reads the value or property name the failure is translated into a `JcsException`. Elements produced by writer paths such as `JsonSerializer.SerializeToElement` are different: there `System.Text.Json` has already replaced unpaired surrogates with U+FFFD before Jcs.NET sees the data, so two distinct .NET strings can canonicalize identically. Use the string-input overloads for the strictest rejection semantics. Duplicate detection works on both paths.
 - On the string-input path, a surrogate pair split across representations (a literal high surrogate followed by an escaped low surrogate, or the reverse) is rejected: the literal half makes the text invalid UTF-16 on its own, so there is no well-formed reading of such input.
 - Numbers with more precision than an IEEE 754 double (money amounts, 64-bit IDs) are rounded by design, as in every JCS implementation. Follow RFC 8785 appendix D: transport such values as JSON strings.

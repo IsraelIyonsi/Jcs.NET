@@ -15,15 +15,27 @@ internal static class CanonicalJsonSerializer
     private const string FalseLiteral = "false";
     private const string NullLiteral = "null";
 
+    // Matches the effective nesting cap the string entry point already enforces:
+    // System.Text.Json's JsonDocument default MaxDepth is 64. Guarding the
+    // JsonElement path at the same limit keeps both entry points uniform and
+    // turns unbounded recursion on hostile input into a catchable JcsException
+    // instead of an uncatchable StackOverflowException.
+    private const int MaxNestingDepth = 64;
+
     internal static void Serialize(StringBuilder builder, JsonElement element)
+    {
+        Serialize(builder, element, depth: 1);
+    }
+
+    private static void Serialize(StringBuilder builder, JsonElement element, int depth)
     {
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
-                SerializeObject(builder, element);
+                SerializeObject(builder, element, depth);
                 break;
             case JsonValueKind.Array:
-                SerializeArray(builder, element);
+                SerializeArray(builder, element, depth);
                 break;
             case JsonValueKind.String:
                 JsonStringSerializer.Serialize(builder, ReadStringValue(element));
@@ -45,8 +57,10 @@ internal static class CanonicalJsonSerializer
         }
     }
 
-    private static void SerializeObject(StringBuilder builder, JsonElement element)
+    private static void SerializeObject(StringBuilder builder, JsonElement element, int depth)
     {
+        RejectExcessiveDepth(depth);
+
         var properties = new List<(string Name, JsonElement Value)>();
         foreach (var property in element.EnumerateObject())
         {
@@ -66,14 +80,16 @@ internal static class CanonicalJsonSerializer
 
             JsonStringSerializer.Serialize(builder, properties[index].Name);
             builder.Append(NameSeparator);
-            Serialize(builder, properties[index].Value);
+            Serialize(builder, properties[index].Value, depth + 1);
         }
 
         builder.Append(EndObject);
     }
 
-    private static void SerializeArray(StringBuilder builder, JsonElement element)
+    private static void SerializeArray(StringBuilder builder, JsonElement element, int depth)
     {
+        RejectExcessiveDepth(depth);
+
         builder.Append(BeginArray);
         var first = true;
         foreach (var item in element.EnumerateArray())
@@ -84,10 +100,19 @@ internal static class CanonicalJsonSerializer
             }
 
             first = false;
-            Serialize(builder, item);
+            Serialize(builder, item, depth + 1);
         }
 
         builder.Append(EndArray);
+    }
+
+    private static void RejectExcessiveDepth(int depth)
+    {
+        if (depth > MaxNestingDepth)
+        {
+            throw new JcsException(
+                $"JSON nesting exceeds the maximum supported depth of {MaxNestingDepth} levels.");
+        }
     }
 
     private static void RejectDuplicateNames(List<(string Name, JsonElement Value)> sortedProperties)
