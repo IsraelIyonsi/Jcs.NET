@@ -79,6 +79,83 @@ public class NumberFormattingTests
         Assert.Equal(expected, EcmaScriptNumberFormatter.Format(FromBits(ieee754Hex)));
     }
 
+    // These two values are where the .NET 10 runtime's double.ToString("R") emits a
+    // non-round-trippable 16-digit form while .NET 8 and V8 emit the correct 17-digit form.
+    // The formatter must be runtime-independent and always produce the V8 value on every TFM.
+    [Theory]
+    [InlineData("0410000000000000", "4.1045368012983762e-289")]
+    [InlineData("3e60000000000000", "2.9802322387695312e-8")]
+    public void Format_is_independent_of_runtime_shortest_roundtrip(string ieee754Hex, string expected)
+    {
+        Assert.Equal(expected, EcmaScriptNumberFormatter.Format(FromBits(ieee754Hex)));
+    }
+
+    [Fact]
+    public void Format_output_always_round_trips_to_the_same_double()
+    {
+        var random = new Random(982451653);
+        var buffer = new byte[sizeof(double)];
+        for (var iteration = 0; iteration < 200_000; iteration++)
+        {
+            random.NextBytes(buffer);
+            var value = BitConverter.Int64BitsToDouble(BitConverter.ToInt64(buffer));
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                continue;
+            }
+
+            var formatted = EcmaScriptNumberFormatter.Format(value);
+            AssertRoundTrips(value, formatted);
+        }
+    }
+
+    // Targets the decade- and binade-boundary region (powers of ten and powers of two and
+    // their immediate IEEE-754 neighbours), where the shortest-representation digit generator
+    // is most likely to mis-emit a leading zero or mis-carry. The round-trip property catches
+    // any such malformed output.
+    [Fact]
+    public void Format_round_trips_near_decade_and_binade_boundaries()
+    {
+        var anchors = new List<double>();
+        for (var exponent = -323; exponent <= 308; exponent++)
+        {
+            if (double.TryParse($"1e{exponent}", System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var power) && power != 0 && !double.IsInfinity(power))
+            {
+                anchors.Add(power);
+            }
+        }
+
+        for (var exponent = -1074; exponent <= 1023; exponent++)
+        {
+            var power = Math.Pow(2, exponent);
+            if (power != 0 && !double.IsInfinity(power))
+            {
+                anchors.Add(power);
+            }
+        }
+
+        foreach (var anchor in anchors)
+        {
+            foreach (var value in new[] { anchor, Math.BitDecrement(anchor), Math.BitIncrement(anchor), -anchor })
+            {
+                if (value == 0 || double.IsNaN(value) || double.IsInfinity(value))
+                {
+                    continue;
+                }
+
+                AssertRoundTrips(value, EcmaScriptNumberFormatter.Format(value));
+            }
+        }
+    }
+
+    private static void AssertRoundTrips(double value, string formatted)
+    {
+        var parsed = double.Parse(formatted, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(BitConverter.DoubleToInt64Bits(value), BitConverter.DoubleToInt64Bits(parsed));
+    }
+
     [Theory]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
